@@ -158,17 +158,22 @@ def _extract_clips(result):
 def _first_frame(video_url):
     try:
         import tempfile, cv2
-        r = requests.get(video_url, timeout=180, stream=True)
-        r.raise_for_status()
-        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
-            for chunk in r.iter_content(8192):
-                if chunk:
-                    tmp.write(chunk)
-            path = tmp.name
+        if os.path.isfile(video_url):  # backend lokal: clip_url adalah path file
+            path, tmp_made = video_url, False
+        else:
+            r = requests.get(video_url, timeout=180, stream=True)
+            r.raise_for_status()
+            with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp:
+                for chunk in r.iter_content(8192):
+                    if chunk:
+                        tmp.write(chunk)
+                path = tmp.name
+            tmp_made = True
         cap = cv2.VideoCapture(path)
         ret, frame = cap.read()
         cap.release()
-        os.remove(path)
+        if tmp_made:
+            os.remove(path)
         if not ret:
             raise RuntimeError("no frame")
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
@@ -255,6 +260,17 @@ class AiClipping:
             "return_coordinates_only": ("BOOLEAN", {"default": False,
                 "tooltip": "Return only the highlight time ranges, skip cropping (no clip_url)."}),
             "api_key": ("STRING", {"multiline": False, "default": ""}),
+            # Input di bawah ini WAJIB tetap di akhir: ComfyUI menyimpan nilai widget berdasarkan urutan.
+            "backend": (["muapi", "local"], {"default": "muapi",
+                "tooltip": "local = transkripsi, LLM, dan render di komputer ini (butuh video_path)."}),
+            "llm_provider": (["claude-cli", "openai-compatible"], {"default": "claude-cli",
+                "tooltip": "Hanya backend local. openai-compatible membaca LLM_BASE_URL / LLM_API_KEY / LLM_MODEL dari environment."}),
+            "llm_model": ("STRING", {"multiline": False, "default": "",
+                "tooltip": "Kosong = bawaan penyedia."}),
+            "whisper_model": (["small", "base", "medium"], {"default": "small"}),
+            "captions": ("BOOLEAN", {"default": True}),
+            "face_tracking": ("BOOLEAN", {"default": True,
+                "tooltip": "Backend local: crop mengikuti wajah terbesar; tanpa wajah dipakai crop tengah."}),
         }}
     RETURN_TYPES = ("STRING", "IMAGE", "STRING", "STRING", "INT")
     RETURN_NAMES = ("first_clip_url", "first_frame", "highlights_json", "request_id", "clip_count")
@@ -262,7 +278,10 @@ class AiClipping:
     CATEGORY = "✂️ AI Clipping"
 
     def run(self, video_url, video_path="", num_clips=3, aspect_ratio="9:16",
-            return_coordinates_only=False, api_key=""):
+            return_coordinates_only=False, api_key="", backend="muapi", llm_provider="claude-cli",
+            llm_model="", whisper_model="small", captions=True, face_tracking=True):
+        if backend == "local":
+            return self._run_local(video_url, video_path, num_clips, llm_provider, llm_model, whisper_model, captions, face_tracking)
         api_key = _load_api_key(api_key)
 
         url = (video_url or "").strip()
@@ -290,6 +309,22 @@ class AiClipping:
         print(_format_clip_summary(clips))
 
         return (first_url, frame, json.dumps(clips, indent=2), rid, len(clips))
+
+
+    def _run_local(self, video_url, video_path, num_clips, provider, model, whisper, captions, face_tracking):
+        from .local_backend.pipeline import run_local
+        if (video_url or "").strip() and not (video_path or "").strip():
+            raise ValueError("Backend lokal hanya menerima path file: isi `video_path`, bukan `video_url`.")
+        try:
+            import folder_paths
+            out_root = folder_paths.get_output_directory()
+        except ImportError:
+            out_root = os.path.join(os.path.expanduser("~"), "comfyui_output")
+        clips = run_local(video_path, os.path.join(out_root, "ai_clipping"), int(num_clips),
+                          provider, model.strip() or None, whisper, bool(captions), bool(face_tracking), log=print)
+        first = clips[0]["clip_url"]
+        print(_format_clip_summary(clips))
+        return (first, _first_frame(first), json.dumps(clips, indent=2), "local", len(clips))
 
 
 class AiClippingPickClip:

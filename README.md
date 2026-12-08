@@ -88,6 +88,49 @@ pip install -r ai-clipping-comfyui/requirements.txt
 
 ---
 
+## Local backend (this fork): no muapi, runs on your PC
+
+Set `backend` to `local` on the **✂️ AI Clipping** node. Transcription (faster-whisper), clip selection (an LLM), face-follow crop and caption burn-in (ffmpeg) all run on your machine. Your video file never leaves it.
+
+**What leaves your machine:** only the transcript *text*, sent to the LLM you choose. With `claude-cli` that is your logged-in `claude` CLI; the node does not read or store your login. A long video uses part of your subscription's usage limit.
+
+### Windows setup
+
+1. **ffmpeg with libass.** Install a "full" build (for example gyan.dev "full") and put it on `PATH`, or set the `FFMPEG_PATH` environment variable to `ffmpeg.exe`. Plain builds without the `subtitles` filter cannot burn captions.
+2. **Python packages, into ComfyUI's own Python** (not the system pip). For the portable build:
+   ```bat
+   python_embeded\python.exe -m pip install -r ComfyUI\custom_nodes\ai-clipping-comfyui\requirements.txt -r ComfyUI\custom_nodes\ai-clipping-comfyui\requirements-local.txt
+   ```
+   `requirements.txt` pins `opencv-python<5` because OpenCV 5 ships no face-detection cascade.
+3. **LLM.** Either install the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code) and log in once (`claude`), or set `llm_provider` to `openai-compatible` and define `LLM_BASE_URL`, `LLM_MODEL` and (if needed) `LLM_API_KEY` as environment variables. Keys are never widgets, because widget values are saved in workflow files.
+4. **Check everything** with the same Python:
+   ```bat
+   python_embeded\python.exe ComfyUI\custom_nodes\ai-clipping-comfyui\scripts\check_env.py
+   ```
+   Each line is OK / GAGAL (failed) / LEWAT (skipped) / PERINGATAN (warning). Fix GAGAL items first. NVIDIA GPU use needs the CUDA 12 libraries for CTranslate2; this has not been verified on Windows yet, so please report what `check_env.py` prints.
+5. Load `AiClipping_Local_Example.json`, set `video_path` to a video on disk, queue.
+
+### Fields used by the local backend
+
+| Field | Notes |
+|---|---|
+| `video_path` | **Required.** A file on this PC. `video_url` is not supported in local mode. |
+| `num_clips` | How many clips to ask the LLM for (fewer may come back after validation). |
+| `llm_provider` / `llm_model` | `claude-cli` or `openai-compatible`; empty model = provider default. |
+| `whisper_model` | `small` (default), `base`, `medium`. |
+| `captions` | Burn word-highlight captions (3 words per line). |
+| `face_tracking` | Crop follows the largest face; no face found = centre crop. Each clip's `reframe` says which. |
+
+`aspect_ratio` and `return_coordinates_only` are ignored in local mode (output is always 1080x1920, 9:16). `clip_url` and `first_clip_url` are **file paths** under `ComfyUI/output/ai_clipping/`; Save Video and Pick Clip accept them. `score` is the model's estimate, not a measured prediction.
+
+### Limits
+
+- ComfyUI is blocked while the node runs; an hour of video can take minutes to tens of minutes.
+- A local clip is judged by an LLM from text alone, so quality varies. Expect to review clips before posting.
+- Multi-speaker videos: the crop follows the largest face, not the active speaker, and may jump between people.
+
+---
+
 ## Node Reference
 
 ### 🔑 AI Clipping API Key

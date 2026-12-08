@@ -1,6 +1,7 @@
 """AI Clipping Video Saver — downloads a clip URL, saves to disk, returns frames."""
 
 import os
+import shutil
 import numpy as np
 import requests
 import torch
@@ -34,7 +35,9 @@ class AiClippingVideoSaver:
 
     def run(self, video_url, save_subfolder, filename_prefix,
             frame_load_cap=0, skip_first_frames=0, select_every_nth=1):
-        if not video_url or not video_url.strip().startswith("http"):
+        video_url = (video_url or "").strip()
+        local = os.path.isfile(video_url)  # backend lokal menghasilkan path file, bukan URL
+        if not local and not video_url.startswith("http"):
             return self._err("Invalid URL")
         out_dir = os.path.join(folder_paths.get_output_directory(), save_subfolder)
         os.makedirs(out_dir, exist_ok=True)
@@ -44,13 +47,16 @@ class AiClippingVideoSaver:
             n += 1
             fp = os.path.join(out_dir, f"{filename_prefix}_{n:05d}.mp4")
         try:
-            print(f"[AI Clipping Saver] Downloading {video_url[:80]}...")
-            r = requests.get(video_url, stream=True, timeout=300)
-            r.raise_for_status()
-            with open(fp, "wb") as fh:
-                for chunk in r.iter_content(8192):
-                    if chunk:
-                        fh.write(chunk)
+            if local:
+                shutil.copyfile(video_url, fp)
+            else:
+                print(f"[AI Clipping Saver] Downloading {video_url[:80]}...")
+                r = requests.get(video_url, stream=True, timeout=300)
+                r.raise_for_status()
+                with open(fp, "wb") as fh:
+                    for chunk in r.iter_content(8192):
+                        if chunk:
+                            fh.write(chunk)
             frames, count = self._load(fp, frame_load_cap, skip_first_frames, select_every_nth)
             fname = os.path.basename(fp)
             preview = {"filename": fname, "subfolder": save_subfolder, "type": "output", "format": "video/mp4"}
